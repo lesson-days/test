@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Calendar</title>
+<style>
+:root{color-scheme:light;font-family:system-ui,sans-serif;background:#edece8;color:#292d29}
+*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;padding:16px}
+main{width:min(100%,440px);padding:clamp(12px,4vw,24px);background:#f9f8f5;border:1px solid #d9d8d1;border-radius:16px}
+nav{display:grid;grid-template-columns:44px 1fr 44px;align-items:center;margin-bottom:12px;text-align:center}
+#month{font-size:1.1rem;font-weight:630}
+button{font:inherit;color:inherit;background:transparent;border:0;border-radius:8px;cursor:pointer;min-height:44px}
+nav button{font-size:21px}button:hover{background:#e8e8e1}button:focus-visible,select:focus-visible{outline:2px solid #507161;outline-offset:2px}
+.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center}
+.weekday{font-size:.73rem;color:#586057;padding:6px 0;font-weight:550}
+.day{display:grid;place-items:center;aspect-ratio:1;min-height:34px;border-radius:8px;font-variant-numeric:tabular-nums;font-size:.93rem}
+.done{background:#cbdfd2;color:#264a37}.postponed{background:#f1e0a8;color:#594800}
+.unable{background:#f1e0a885;color:#594800}.unavailable{opacity:.52}
+[aria-current=date]{outline:1px solid #687269;outline-offset:-1px}
+[hidden]{display:none!important}#owner{margin-top:14px;border-top:1px solid #d9d8d1;padding-top:12px;font-size:.85rem}
+#owner label,#owner output{display:block;margin-bottom:8px}#owner button{border:1px solid #d9d8d1;padding:0 9px;margin-top:8px}
+</style>
+</head>
+<body>
+<main aria-label="Lesson calendar">
+<nav aria-label="Month navigation">
+<button id="prev" type="button" aria-label="Previous month">‹</button>
+<span id="month" aria-live="polite"></span>
+<button id="next" type="button" aria-label="Next month">›</button>
+</nav>
+<div class="grid" id="days" aria-label="Days of the month"></div>
+<section id="owner" hidden aria-label="Calendar editor">
+<label>Selected date <output id="selected">—</output></label>
+<label>Status <select id="status" disabled>
+<option value="">Plain</option>
+<option value="done">Lesson done</option>
+<option value="postponed">Postponed</option>
+<option value="unable">Unable</option>
+<option value="unavailable">Day unavailable</option>
+</select></label>
+<button id="import" type="button">Open statuses.json</button>
+<button id="export" type="button">Download statuses.json</button>
+<input id="file" type="file" accept=".json,application/json" hidden>
+<output id="message" aria-live="polite"></output>
+</section>
+</main>
+<script>
+'use strict';
+const editor = document.querySelector('meta[name="local-editor"]') !== null && location.protocol === 'file:';
+const byId = id => document.getElementById(id);
+const statusLabels = new Map([
+  ['done','Lesson done'], ['postponed','Postponed'], ['unable','Unable'], ['unavailable','Day unavailable']
+]);
+const weekdays = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+const localDate = new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Chisinau',year:'numeric',month:'2-digit',day:'2-digit'});
+const monthFormat = new Intl.DateTimeFormat('en',{month:'long',year:'numeric',timeZone:'UTC'});
+const dayFormat = new Intl.DateTimeFormat('en',{dateStyle:'full',timeZone:'UTC'});
+const todayParts = Object.fromEntries(localDate.formatToParts(new Date()).map(({type,value})=>[type,value]));
+const today = [todayParts.year,todayParts.month,todayParts.day].join('-');
+let month = new Date(today.slice(0,7)+'-01T00:00:00Z');
+let statuses = {};
+let selected = '';
+function parseStatuses(value){
+  if(!value || typeof value!=='object' || Array.isArray(value)) throw Error('Expected a date-to-status object.');
+  for(const [date,status] of Object.entries(value)){
+    const parsed = new Date(date+'T00:00:00Z');
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(+parsed)
+      || parsed.toISOString().slice(0,10)!==date || !statusLabels.has(status)) throw Error('Invalid date or status.');
+  }
+  return value;
+}
+function render(){
+  byId('month').textContent = monthFormat.format(month);
+  const grid = byId('days');
+  grid.replaceChildren();
+  for(const name of weekdays){
+    const cell = document.createElement('span');
+    cell.className = 'weekday';
+    cell.textContent = name;
+    grid.append(cell);
+  }
+  const offset = (month.getUTCDay()+6)%7;
+  for(let i=0;i<offset;i++) grid.append(document.createElement('span'));
+  const date = new Date(month);
+  for(;date.getUTCMonth()===month.getUTCMonth();date.setUTCDate(date.getUTCDate()+1)){
+    const key = date.toISOString().slice(0,10);
+    const status = statuses[key];
+    const cell = document.createElement(editor?'button':'span');
+    cell.className = status?'day '+status:'day';
+    cell.textContent = date.getUTCDate();
+    const label = dayFormat.format(date)+(status?', '+statusLabels.get(status):'');
+    cell.title = label;
+    cell.setAttribute('aria-label',label);
+    if(key===today) cell.setAttribute('aria-current','date');
+    if(editor){
+      cell.type='button';
+      cell.setAttribute('aria-pressed',String(key===selected));
+      cell.addEventListener('click',()=>{
+        grid.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed','false');
+        cell.setAttribute('aria-pressed','true');
+        selected=key;
+        byId('selected').textContent=key;
+        byId('status').disabled=false;
+        byId('status').value=statuses[key]||'';
+      });
+    }
+    grid.append(cell);
+  }
+}
+function shift(amount){month.setUTCMonth(month.getUTCMonth()+amount);render()}
+byId('prev').onclick=()=>shift(-1);
+byId('next').onclick=()=>shift(1);
+render();
+if(editor){
+  byId('owner').hidden=false;
+  try{statuses=parseStatuses(JSON.parse(localStorage.getItem('lesson-calendar-statuses')||'{}'));render()}catch{}
+  function save(){
+    try{localStorage.setItem('lesson-calendar-statuses',JSON.stringify(statuses));}
+    catch{byId('message').textContent='Download your changes before closing.';}
+  }
+  byId('status').onchange=event=>{
+    if(event.target.value) statuses[selected]=event.target.value;
+    else delete statuses[selected];
+    save();render();
+  };
+  byId('import').onclick=()=>byId('file').click();
+  byId('file').onchange=async event=>{
+    try{
+      if(!event.target.files.length) return;
+      statuses=parseStatuses(JSON.parse(await event.target.files[0].text()));
+      selected='';
+      byId('selected').textContent='—';
+      byId('status').disabled=true;
+      byId('message').textContent='Statuses loaded.';
+      save();render();
+    }catch{byId('message').textContent='Could not load that status file.';}
+    finally{event.target.value='';}
+  };
+  byId('export').onclick=()=>{
+    const ordered=Object.fromEntries(Object.entries(statuses).sort(([a],[b])=>a.localeCompare(b)));
+    const url=URL.createObjectURL(new Blob([JSON.stringify(ordered,null,2)+'\n'],{type:'application/json'}));
+    const link=document.createElement('a');
+    link.href=url;link.download='statuses.json';link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
+}else if(location.protocol!=='file:'){
+  fetch('./statuses.json',{cache:'no-store'}).then(response=>{
+    if(!response.ok) throw Error('Calendar unavailable');
+    return response.json();
+  }).then(data=>{statuses=parseStatuses(data);render()}).catch(()=>{
+    byId('days').setAttribute('aria-label','Days of the month. Lesson statuses could not load.');
+  });
+}
+</script>
+</body>
+</html>
